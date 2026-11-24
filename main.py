@@ -1,12 +1,15 @@
 """
-main.py — 遊戲主程式
+main.py — 遊戲主程式（執行這個檔案就能開始玩）
 ============================================
-遊戲流程（狀態）：
-  menu 開始畫面 → story 劇情對話 → playing 遊戲中 → 過關後回到 story 進下一關
-                                         ↘ 命用完 → gameover
-  最後一關過關 → ending 結局 → win 勝利畫面
+遊戲流程：用一張「待辦清單」self.steps，一個畫面接一個畫面播放：
+  menu 標題 → chat 序章對話 → box 操作教學
+  → 每一關：box 關卡敘述 → chat 開場對白 → playing 戰鬥 → chat Boss 對白
+           → choice 選擇（有的話）→ chat 結尾對白
+  → 判斷結局 → chat 結局對話 → win 結束畫面
+  戰鬥中命用完 → gameover，按空白鍵從這一關的開頭重來
 
-操作：← → 或 A D 移動、空白鍵射擊、空白鍵翻對話、ESC 離開
+畫面（self.state）：menu、chat、box、playing、choice、gameover、win
+操作：← → 或 A D 移動、空白鍵射擊／翻對話、↑ ↓ 選擇、ESC 離開（也可以用滑鼠點）
 """
 import random
 import pygame
@@ -14,7 +17,10 @@ import pygame
 import settings as S
 import assets as A
 import sprites as SP
-from levels import LEVELS, ENDING
+from levels import PROLOGUE, TUTORIAL, LEVELS, ENDING_A, ENDING_B
+
+CONFIRM_KEYS = (pygame.K_SPACE, pygame.K_RETURN)
+INPUT_DELAY = 400   # 換畫面後多少毫秒內不接受按鍵，避免戰鬥中狂按空白鍵把對話直接跳過
 
 
 class Game:
@@ -31,27 +37,136 @@ class Game:
         SP.load_all_images()
         self.sounds = {k: A.load_sound(k) for k in S.SOUNDS}
         A.play_music()
-        self.font_big = A.font(40)
-        self.font = A.font(22)
-        self.font_small = A.font(16)
+        self.font_big = A.font(30)
+        self.font = A.font(20)
+        self.font_chat = A.font(17)
+        self.font_small = A.font(14)
+
+        # 介面圖片
+        self.backgrounds = {}
+        self.portraits = {}
+        self.box_img = A.load_raw(S.IMAGES["narration_box"])
+        self.button_img = A.load_raw(S.IMAGES["choice_button"])
+        arrow = A.load_raw(S.IMAGES["next_arrow"])
+        self.arrow = pygame.transform.smoothscale(arrow, (64, 55)) if arrow else None
+        self.shade = pygame.Surface((S.WIDTH, S.HEIGHT), pygame.SRCALPHA)
+        self.shade.fill((0, 0, 0, 120))   # 蓋在背景上的半透明黑色，讓字比較清楚
 
         self.running = True
-        self.state = "menu"
+        self.score = 0
+        self.steps = []
+        self.set_state("menu", "bg_title")
+
+    # ---------------- 小工具 ----------------
+    def set_state(self, state, background=None):
+        self.state = state
+        self.state_time = pygame.time.get_ticks()
+        if background:
+            self.background = self.bg(background)
+
+    def bg(self, key):
+        """讀背景圖（讀過的會記住，不用每次重讀）。"""
+        if key not in self.backgrounds:
+            self.backgrounds[key] = A.load_image(key, (S.WIDTH, S.HEIGHT), A.draw_background)
+        return self.backgrounds[key]
+
+    def portrait(self, name):
+        if name not in self.portraits:
+            self.portraits[name] = A.load_portrait(name, S.PORTRAIT_SIZE)
+        return self.portraits[name]
+
+    @staticmethod
+    def split_line(line):
+        """把「角色：台詞」拆成 (角色, 台詞)；旁白或沒有角色名就回傳 ("", 台詞)。"""
+        if "：" in line:
+            name, text = line.split("：", 1)
+            if name == "旁白":
+                return "", text
+            if len(name) <= 8:
+                return name, text
+        return "", line
 
     # ---------------- 流程控制 ----------------
     def new_game(self):
         self.score = 0
-        self.level_index = 0
+        self.choices = []        # 每次選擇選了 "A" 還是 "B"
+        self.boats_saved = 0     # 救出的小船數（之後做好救船玩法再累加）
+        self.boats_total = 0     # 出現過的小船數
         self.player = SP.Player()
-        self.start_story(LEVELS[0]["intro"], next_state="playing")
+        self.steps = [
+            ("chat", PROLOGUE, "bg_prologue"),
+            ("box", TUTORIAL, "bg_prologue", "操作教學"),
+        ] + self.level_steps(0)
+        self.next_step()
 
-    def start_story(self, lines, next_state):
-        self.story_lines = list(lines) or [""]
-        self.story_index = 0
-        self.after_story = next_state
-        self.state = "story"
-        if next_state == "playing":
-            self.setup_level()
+    def level_steps(self, start):
+        """從第 start 關（0 = 第一關）開始，一直到結局的所有畫面。"""
+        steps = []
+        for i in range(start, len(LEVELS)):
+            level = LEVELS[i]
+            bg = level["background"]
+            steps.append(("level", i))
+            steps.append(("box", level["narration"], bg, level["name"]))
+            steps.append(("chat", level["intro"], bg))
+            steps.append(("playing", bg))
+            steps.append(("chat", level["boss_talk"], bg))
+            if level["choice"]:
+                steps.append(("choice", level["choice"], bg))
+            steps.append(("chat", level["outro"], bg))
+        steps.append(("ending",))
+        return steps
+
+    def next_step(self):
+        """從待辦清單拿出下一個畫面，切換過去。"""
+        while self.steps:
+            step = self.steps.pop(0)
+            kind = step[0]
+            if kind == "level":
+                self.start_level(step[1])
+            elif kind == "ending":
+                ending = ENDING_A if self.good_ending() else ENDING_B
+                self.steps = [("chat", ending["lines"], ending["background"]),
+                              ("win", ending["name"], ending["background"])] + self.steps
+            elif kind == "chat" and step[1]:          # 沒有對話的段落就跳過
+                self.start_chat(step[1], step[2])
+                return
+            elif kind == "box" and step[1]:
+                self.start_box(step[1], step[2], step[3])
+                return
+            elif kind == "playing":
+                self.set_state("playing", step[1])
+                return
+            elif kind == "choice":
+                self.start_choice(step[1], step[2])
+                return
+            elif kind == "win":
+                self.ending_name = step[1]
+                self.set_state("win", step[2])
+                return
+        self.set_state("menu", "bg_title")
+
+    def start_level(self, index):
+        self.level_index = index
+        self.level_start_score = self.score            # 重來時分數回到這裡
+        self.level_start_choices = len(self.choices)
+        self.setup_level()
+
+    def retry_level(self):
+        """命用完：從這一關的關卡敘述重新開始。"""
+        self.score = self.level_start_score
+        self.choices = self.choices[:self.level_start_choices]
+        self.player = SP.Player()
+        self.steps = self.level_steps(self.level_index)
+        self.next_step()
+
+    def good_ending(self):
+        """結局 A：每個選擇都選 A，而且救出足夠多的小船。"""
+        all_a = all(c == "A" for c in self.choices)
+        if self.boats_total == 0:
+            saved_enough = True   # 戰鬥還沒有小船，先當作有達到
+        else:
+            saved_enough = self.boats_saved / self.boats_total >= S.GOOD_ENDING_SAVE_RATIO
+        return all_a and saved_enough
 
     def setup_level(self):
         level = LEVELS[self.level_index]
@@ -84,19 +199,150 @@ class Game:
                     self.running = False
                 else:
                     self.on_key(event.key)
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                self.on_click(event.pos)
+            elif event.type == pygame.MOUSEMOTION and self.state == "choice":
+                for i, rect in enumerate(self.choice_rects):
+                    if rect.collidepoint(event.pos):
+                        self.choice_pick = i
 
         if self.state == "playing":
             self.update_playing()
         self.draw()
 
     def on_key(self, key):
-        if self.state in ("menu", "gameover", "win") and key in (pygame.K_SPACE, pygame.K_RETURN):
+        if pygame.time.get_ticks() - self.state_time < INPUT_DELAY and self.state != "menu":
+            return
+        if self.state == "menu" and key in CONFIRM_KEYS:
             self.new_game()
-        elif self.state == "story" and key in (pygame.K_SPACE, pygame.K_RETURN):
-            self.story_index += 1
-            if self.story_index >= len(self.story_lines):
-                self.state = self.after_story
+        elif self.state == "chat" and key in CONFIRM_KEYS:
+            self.chat_next()
+        elif self.state == "box" and key in CONFIRM_KEYS:
+            self.next_step()
+        elif self.state == "choice":
+            if key in (pygame.K_UP, pygame.K_w, pygame.K_LEFT, pygame.K_a):
+                self.choice_pick = 0
+            elif key in (pygame.K_DOWN, pygame.K_s, pygame.K_RIGHT, pygame.K_d):
+                self.choice_pick = 1
+            elif key in CONFIRM_KEYS:
+                self.pick_choice(self.choice_pick)
+        elif self.state == "gameover" and key in CONFIRM_KEYS:
+            self.retry_level()
+        elif self.state == "win" and key in CONFIRM_KEYS:
+            self.set_state("menu", "bg_title")
 
+    def on_click(self, pos):
+        if pygame.time.get_ticks() - self.state_time < INPUT_DELAY and self.state != "menu":
+            return
+        if self.state == "menu":
+            if pygame.Rect(S.START_BUTTON).collidepoint(pos):
+                self.new_game()
+        elif self.state == "choice":
+            for i, rect in enumerate(self.choice_rects):
+                if rect.collidepoint(pos):
+                    self.pick_choice(i)
+        elif self.state != "playing":
+            self.on_key(pygame.K_SPACE)   # 其他畫面：點一下 = 按空白鍵
+
+    # ---------------- 對話畫面（chat）----------------
+    def start_chat(self, lines, background):
+        self.chat_lines = lines
+        self.chat_blocks = []    # 已經顯示出來的每一則對話（畫好的圖）
+        self.set_state("chat", background)
+        self.chat_next()
+
+    def chat_next(self):
+        """顯示下一則；全部顯示完再按就進到下一個畫面。"""
+        if len(self.chat_blocks) < len(self.chat_lines):
+            line = self.chat_lines[len(self.chat_blocks)]
+            self.chat_blocks.append(self.make_chat_block(line))
+        else:
+            self.next_step()
+
+    def make_chat_block(self, line):
+        """把一句對話畫成一塊圖：頭像 + 名字 + 對話泡泡；旁白則是置中的框。"""
+        name, text = self.split_line(line)
+        width = S.WIDTH
+
+        if not name:   # 旁白
+            lines = self.wrap(text, self.font_chat, width - 90)
+            h = len(lines) * 24 + 18
+            block = pygame.Surface((width, h + 14), pygame.SRCALPHA)
+            box = pygame.Rect(30, 0, width - 60, h)
+            pygame.draw.rect(block, S.NARRATION_BG + (210,), box, border_radius=8)
+            pygame.draw.rect(block, S.GOLD, box, 1, border_radius=8)
+            for i, l in enumerate(lines):
+                surf = self.font_chat.render(l, True, S.GOLD)
+                block.blit(surf, surf.get_rect(centerx=width // 2, top=9 + i * 24))
+            return block
+
+        size = S.PORTRAIT_SIZE
+        left = name.split("（")[0] in S.LEFT_SPEAKERS
+        color = S.BUBBLE_LEFT if left else S.BUBBLE_RIGHT
+        lines = self.wrap(text, self.font_chat, width - size - 70)
+        bubble_w = max(self.font_chat.size(l)[0] for l in lines) + 24
+        bubble_h = len(lines) * 24 + 14
+        name_h = 20
+        block = pygame.Surface((width, max(size, name_h + bubble_h) + 14), pygame.SRCALPHA)
+
+        if left:
+            px = 12
+            bx = px + size + 12
+        else:
+            px = width - 12 - size
+            bx = px - 12 - bubble_w
+        block.blit(self.portrait(name), (px, 0))
+
+        name_surf = self.font_small.render(name, True, S.WHITE)
+        block.blit(name_surf, (bx if left else bx + bubble_w - name_surf.get_width(), 0))
+
+        bubble = pygame.Rect(bx, name_h, bubble_w, bubble_h)
+        pygame.draw.rect(block, color, bubble, border_radius=10)
+        pygame.draw.rect(block, S.WHITE, bubble, 2, border_radius=10)
+        ty = name_h + 16   # 泡泡尖角指向頭像
+        if left:
+            tail = [(bx + 2, ty - 6), (bx + 2, ty + 6), (bx - 8, ty)]
+        else:
+            tail = [(bx + bubble_w - 2, ty - 6), (bx + bubble_w - 2, ty + 6), (bx + bubble_w + 8, ty)]
+        pygame.draw.polygon(block, color, tail)
+        for i, l in enumerate(lines):
+            block.blit(self.font_chat.render(l, True, S.WHITE), (bx + 12, name_h + 7 + i * 24))
+        return block
+
+    # ---------------- 框框畫面（box：操作教學、關卡敘述）----------------
+    def start_box(self, lines, background, title):
+        wrapped = []
+        for i, line in enumerate(lines):
+            if i > 0:
+                wrapped.append("")   # 段落之間空一行
+            wrapped += self.wrap(line, self.font_chat, S.WIDTH - 110)
+        box = A.stretch_box(self.box_img, S.WIDTH - 32, len(wrapped) * 26 + 64, 22)
+        for i, line in enumerate(wrapped):
+            box.blit(self.font_chat.render(line, True, S.WHITE), (36, 32 + i * 26))
+        self.box_surface = box
+        self.box_title = title
+        self.set_state("box", background)
+
+    # ---------------- 選擇畫面（choice）----------------
+    def start_choice(self, choice, background):
+        self.choice = choice
+        self.choice_pick = 0
+        lines = self.wrap(choice["question"], self.font, S.WIDTH - 110)
+        self.question_surface = A.stretch_box(self.box_img, S.WIDTH - 32, len(lines) * 30 + 60, 22)
+        for i, line in enumerate(lines):
+            surf = self.font.render(line, True, S.WHITE)
+            self.question_surface.blit(surf, surf.get_rect(centerx=(S.WIDTH - 32) // 2, top=30 + i * 30))
+        bw, bh = S.WIDTH - 80, 64
+        self.button_surface = A.stretch_box(self.button_img, bw, bh, 10)
+        self.choice_rects = [pygame.Rect(40, S.HEIGHT // 2 + 20, bw, bh),
+                             pygame.Rect(40, S.HEIGHT // 2 + 110, bw, bh)]
+        self.set_state("choice", background)
+
+    def pick_choice(self, index):
+        self.choices.append("AB"[index])
+        self.next_step()
+
+    # ---------------- 戰鬥（暫時的打石頭玩法）----------------
     def update_playing(self):
         keys = pygame.key.get_pressed()
         if keys[pygame.K_SPACE] and self.player.can_shoot():
@@ -131,7 +377,7 @@ class Game:
                     self.all_sprites.add(SP.Explosion(self.player.rect.center, 50))
                     self.player.lose_life()
                     if self.player.lives <= 0:
-                        self.state = "gameover"
+                        self.set_state("gameover")
                         return
                     break
 
@@ -145,11 +391,7 @@ class Game:
 
         # 過關判斷
         if self.score >= LEVELS[self.level_index]["goal_score"]:
-            self.level_index += 1
-            if self.level_index >= len(LEVELS):
-                self.start_story(ENDING, next_state="win")
-            else:
-                self.start_story(LEVELS[self.level_index]["intro"], next_state="playing")
+            self.next_step()
 
     # ---------------- 畫面 ----------------
     def text(self, msg, font, color, center):
@@ -158,50 +400,87 @@ class Game:
 
     @staticmethod
     def wrap(msg, font, max_width):
-        """把太長的句子切成好幾行（中文逐字切）。"""
+        """把太長的句子切成好幾行（中文逐字切）。標點符號不會出現在行首。"""
         lines, cur = [], ""
         for ch in msg:
-            if font.size(cur + ch)[0] > max_width:
+            if font.size(cur + ch)[0] > max_width and ch not in "，。、！？；：」』）…":
                 lines.append(cur)
                 cur = ch
             else:
                 cur += ch
         return lines + [cur]
 
+    def draw_arrow(self):
+        """右下角的「下一頁」箭頭，會上下輕輕跳動。"""
+        bob = 4 if (pygame.time.get_ticks() // 400) % 2 else 0
+        if self.arrow:
+            self.screen.blit(self.arrow, (S.WIDTH - 76, S.HEIGHT - 70 + bob))
+        else:
+            self.text("空白鍵 繼續", self.font_small, S.WHITE, (S.WIDTH - 60, S.HEIGHT - 30 + bob))
+
     def draw(self):
-        self.screen.blit(SP.IMAGES["background"], (0, 0))
+        self.screen.blit(self.background, (0, 0))
         cx = S.WIDTH // 2
 
         if self.state == "menu":
-            self.text(S.TITLE, self.font_big, S.WHITE, (cx, S.HEIGHT // 3))
-            self.text("← → 移動　空白鍵 射擊", self.font, S.WHITE, (cx, S.HEIGHT // 2))
-            self.text("按空白鍵開始", self.font, S.YELLOW, (cx, S.HEIGHT * 2 // 3))
+            # 標題圖上已經有遊戲名稱和按鈕，這裡只畫一個閃爍的箭頭指著「開始」
+            if (pygame.time.get_ticks() // 500) % 2:
+                x, y, w, h = S.START_BUTTON
+                cy = y + h // 2
+                pygame.draw.polygon(self.screen, S.GOLD, [(x - 22, cy - 9), (x - 22, cy + 9), (x - 8, cy)])
+            self.text("按空白鍵開始", self.font_small, S.WHITE, (cx, S.HEIGHT - 18))
 
-        elif self.state == "story":
-            title = "結局" if self.after_story == "win" else LEVELS[self.level_index]["name"]
-            self.text(title, self.font_big, S.YELLOW, (cx, S.HEIGHT // 3))
-            box = pygame.Rect(20, S.HEIGHT - 180, S.WIDTH - 40, 140)
-            pygame.draw.rect(self.screen, (20, 20, 40), box)
-            pygame.draw.rect(self.screen, S.WHITE, box, 2)
-            lines = self.wrap(self.story_lines[self.story_index], self.font_small, box.width - 30)
-            for i, line in enumerate(lines):
-                y = box.centery - (len(lines) - 1) * 12 + i * 24
-                self.text(line, self.font_small, S.WHITE, (box.centerx, y))
-            self.text("空白鍵 繼續", self.font_small, S.GRAY, (box.right - 60, box.bottom - 15))
+        elif self.state == "chat":
+            self.screen.blit(self.shade, (0, 0))
+            top, bottom = 16, S.HEIGHT - 80
+            total = sum(b.get_height() for b in self.chat_blocks)
+            y = top if total <= bottom - top else bottom - total   # 太多則就往上捲
+            self.screen.set_clip(pygame.Rect(0, top, S.WIDTH, bottom - top))
+            for block in self.chat_blocks:
+                self.screen.blit(block, (0, y))
+                y += block.get_height()
+            self.screen.set_clip(None)
+            self.draw_arrow()
+
+        elif self.state == "box":
+            self.screen.blit(self.shade, (0, 0))
+            rect = self.box_surface.get_rect(center=(cx, S.HEIGHT // 2 + 20))
+            self.text(self.box_title, self.font_big, S.GOLD, (cx, rect.top - 36))
+            self.screen.blit(self.box_surface, rect)
+            self.draw_arrow()
+
+        elif self.state == "choice":
+            self.screen.blit(self.shade, (0, 0))
+            rect = self.question_surface.get_rect(center=(cx, S.HEIGHT // 3))
+            self.screen.blit(self.question_surface, rect)
+            for i, button in enumerate(self.choice_rects):
+                self.screen.blit(self.button_surface, button)
+                label = self.choice["AB"[i]]
+                if i == self.choice_pick:
+                    pygame.draw.rect(self.screen, S.GOLD, button.inflate(8, 8), 3, border_radius=6)
+                    pygame.draw.polygon(self.screen, S.GOLD, [(button.x + 18, button.centery - 8),
+                                                              (button.x + 18, button.centery + 8),
+                                                              (button.x + 30, button.centery)])
+                    self.text(label, self.font, S.WHITE, button.center)
+                else:
+                    self.text(label, self.font, S.GRAY, button.center)
+            self.text("↑ ↓ 選擇，空白鍵確定", self.font_small, S.WHITE, (cx, S.HEIGHT - 30))
 
         elif self.state == "playing":
             self.all_sprites.draw(self.screen)
             self.draw_hud()
 
         elif self.state == "gameover":
-            self.text("遊戲結束", self.font_big, S.RED, (cx, S.HEIGHT // 3))
+            self.screen.blit(self.shade, (0, 0))
+            self.text("燈火熄滅了", self.font_big, S.RED, (cx, S.HEIGHT // 3))
             self.text(f"分數：{self.score}", self.font, S.WHITE, (cx, S.HEIGHT // 2))
-            self.text("按空白鍵重新開始", self.font, S.YELLOW, (cx, S.HEIGHT * 2 // 3))
+            self.text("按空白鍵從這一關重新開始", self.font, S.YELLOW, (cx, S.HEIGHT * 2 // 3))
 
         elif self.state == "win":
-            self.text("任務完成！", self.font_big, S.GREEN, (cx, S.HEIGHT // 3))
+            self.screen.blit(self.shade, (0, 0))
+            self.text(self.ending_name, self.font_big, S.GOLD, (cx, S.HEIGHT // 3))
             self.text(f"分數：{self.score}", self.font, S.WHITE, (cx, S.HEIGHT // 2))
-            self.text("按空白鍵再玩一次", self.font, S.YELLOW, (cx, S.HEIGHT * 2 // 3))
+            self.text("按空白鍵回到標題", self.font, S.YELLOW, (cx, S.HEIGHT * 2 // 3))
 
         pygame.display.flip()
 

@@ -25,6 +25,46 @@ def load_image(key, size, fallback):
     return fallback(size)
 
 
+def load_raw(filename):
+    """讀取 assets/ 裡的圖片，保持原本大小；找不到就回傳 None。"""
+    if filename and os.path.exists(_path(filename)):
+        return pygame.image.load(_path(filename)).convert_alpha()
+    return None
+
+
+def load_portrait(name, size):
+    """讀取角色頭像。「師父（殘影）」會去找「師父」的頭像。找不到就畫一個圓圈加名字第一個字。"""
+    short = name.split("（")[0].split("(")[0]
+    img = load_raw(S.PORTRAITS.get(name) or S.PORTRAITS.get(short))
+    if img:
+        return pygame.transform.smoothscale(img, (size, size))
+    surf = pygame.Surface((size, size), pygame.SRCALPHA)
+    pygame.draw.circle(surf, S.GRAY, (size // 2, size // 2), size // 2)
+    txt = font(size // 2).render(short[:1], True, S.WHITE)
+    surf.blit(txt, txt.get_rect(center=(size // 2, size // 2)))
+    return surf
+
+
+def stretch_box(img, width, height, border):
+    """把有邊框的框框圖拉成指定大小，邊框不會被拉歪。
+    做法：先等比例縮放到指定寬度，再把上、下邊框保留，只拉長中間那一段。
+    border 是縮放後邊框的厚度（像素）。img 是 None 時畫一個簡單的框。"""
+    if img is None:
+        surf = pygame.Surface((width, height), pygame.SRCALPHA)
+        pygame.draw.rect(surf, (20, 40, 70, 230), surf.get_rect(), border_radius=8)
+        pygame.draw.rect(surf, S.GOLD, surf.get_rect(), 2, border_radius=8)
+        return surf
+    h = round(img.get_height() * width / img.get_width())
+    img = pygame.transform.smoothscale(img, (width, h))
+    border = min(border, height // 2, h // 2)
+    surf = pygame.Surface((width, height), pygame.SRCALPHA)
+    surf.blit(img, (0, 0), (0, 0, width, border))                                   # 上邊框
+    surf.blit(img, (0, height - border), (0, h - border, width, border))            # 下邊框
+    middle = img.subsurface((0, border, width, h - border * 2))
+    surf.blit(pygame.transform.smoothscale(middle, (width, height - border * 2)), (0, border))  # 中間
+    return surf
+
+
 class _SilentSound:
     """沒有音效檔（或電腦沒有音效裝置）時用的假音效，play() 什麼都不做。"""
     def play(self):
