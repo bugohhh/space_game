@@ -6,17 +6,19 @@ main.py — 遊戲主程式（執行這個檔案就能開始玩）
   → 每一關：box 關卡敘述 → chat 開場對白 → playing 戰鬥 → chat Boss 對白
            → choice 選擇（有的話）→ chat 結尾對白
   → 判斷結局 → chat 結局對話 → win 結束畫面
-  戰鬥中命用完 → gameover，按空白鍵從這一關的開頭重來
+  關卡四選「放下武器」→ 多一段 survive（撐過稀疏彈幕）
+  戰鬥中心用完 → gameover，按空白鍵從這一關的開頭重來
+戰鬥本身寫在 battle.py（小怪、小船、Boss），Boss 寫在 bosses.py。
 
 畫面（self.state）：menu、chat、box、playing、choice、gameover、win
-操作：← → 或 A D 移動、空白鍵射擊／翻對話、↑ ↓ 選擇、ESC 離開（也可以用滑鼠點）
+操作：方向鍵或 WASD 移動、空白鍵射擊／翻對話、X 種花、1 2 3 換射擊物、ESC 離開
 """
-import random
 import pygame
 
 import settings as S
 import assets as A
 import sprites as SP
+from battle import Battle
 from levels import PROLOGUE, TUTORIAL, LEVELS, ENDING_A, ENDING_B
 
 CONFIRM_KEYS = (pygame.K_SPACE, pygame.K_RETURN)
@@ -92,7 +94,6 @@ class Game:
         self.choices = []        # 每次選擇選了 "A" 還是 "B"
         self.boats_saved = 0     # 救出的小船數（之後做好救船玩法再累加）
         self.boats_total = 0     # 出現過的小船數
-        self.player = SP.Player()
         self.steps = [
             ("chat", PROLOGUE, "bg_prologue"),
             ("box", TUTORIAL, "bg_prologue", "操作教學"),
@@ -134,7 +135,12 @@ class Game:
                 self.start_box(step[1], step[2], step[3])
                 return
             elif kind == "playing":
+                self.battle = Battle(self, LEVELS[self.level_index])
                 self.set_state("playing", step[1])
+                return
+            elif kind == "survive":   # 關卡四選「放下武器」後要撐幾秒
+                self.battle = Battle(self, LEVELS[self.level_index], survive_time=step[1])
+                self.set_state("playing", step[2])
                 return
             elif kind == "choice":
                 self.start_choice(step[1], step[2])
@@ -149,13 +155,13 @@ class Game:
         self.level_index = index
         self.level_start_score = self.score            # 重來時分數回到這裡
         self.level_start_choices = len(self.choices)
-        self.setup_level()
+        self.level_start_boats = (self.boats_saved, self.boats_total)
 
     def retry_level(self):
         """命用完：從這一關的關卡敘述重新開始。"""
         self.score = self.level_start_score
         self.choices = self.choices[:self.level_start_choices]
-        self.player = SP.Player()
+        self.boats_saved, self.boats_total = self.level_start_boats
         self.steps = self.level_steps(self.level_index)
         self.next_step()
 
@@ -168,20 +174,6 @@ class Game:
             saved_enough = self.boats_saved / self.boats_total >= S.GOOD_ENDING_SAVE_RATIO
         return all_a and saved_enough
 
-    def setup_level(self):
-        level = LEVELS[self.level_index]
-        self.all_sprites = pygame.sprite.Group(self.player)
-        self.rocks = pygame.sprite.Group()
-        self.bullets = pygame.sprite.Group()
-        self.powers = pygame.sprite.Group()
-        for _ in range(level["rock_count"]):
-            self.add_rock()
-
-    def add_rock(self):
-        rock = SP.Rock(LEVELS[self.level_index]["speed_bonus"])
-        self.rocks.add(rock)
-        self.all_sprites.add(rock)
-
     # ---------------- 主迴圈 ----------------
     def run(self):
         while self.running:
@@ -189,8 +181,8 @@ class Game:
             self.step(pygame.event.get())
         pygame.quit()
 
-    def step(self, events):
-        """處理一個畫面（一幀）：讀輸入 → 更新 → 畫圖。"""
+    def step(self, events, keys=None):
+        """處理一個畫面（一幀）：讀輸入 → 更新 → 畫圖。keys 是測試用的假按鍵，平常不用給。"""
         for event in events:
             if event.type == pygame.QUIT:
                 self.running = False
@@ -207,13 +199,19 @@ class Game:
                         self.choice_pick = i
 
         if self.state == "playing":
-            self.update_playing()
+            result = self.battle.update(keys or pygame.key.get_pressed())
+            if result == "win":
+                self.next_step()
+            elif result == "lose":
+                self.set_state("gameover")
         self.draw()
 
     def on_key(self, key):
         if pygame.time.get_ticks() - self.state_time < INPUT_DELAY and self.state != "menu":
             return
-        if self.state == "menu" and key in CONFIRM_KEYS:
+        if self.state == "playing":
+            self.battle.on_key(key)
+        elif self.state == "menu" and key in CONFIRM_KEYS:
             self.new_game()
         elif self.state == "chat" and key in CONFIRM_KEYS:
             self.chat_next()
@@ -340,58 +338,10 @@ class Game:
 
     def pick_choice(self, index):
         self.choices.append("AB"[index])
+        survive = LEVELS[self.level_index].get("survive_if_A", 0)
+        if index == 0 and survive:   # 選 A 之後要先撐過一段彈幕
+            self.steps.insert(0, ("survive", survive, LEVELS[self.level_index]["background"]))
         self.next_step()
-
-    # ---------------- 戰鬥（暫時的打石頭玩法）----------------
-    def update_playing(self):
-        keys = pygame.key.get_pressed()
-        if keys[pygame.K_SPACE] and self.player.can_shoot():
-            new_bullets = self.player.shoot()
-            self.bullets.add(*new_bullets)
-            self.all_sprites.add(*new_bullets)
-            self.sounds["shoot"].play()
-
-        self.all_sprites.update()
-
-        # 子彈打到石頭
-        hits = pygame.sprite.groupcollide(self.rocks, self.bullets, True, True)
-        for rock in hits:
-            self.score += rock.radius
-            self.sounds["explode"].play()
-            self.all_sprites.add(SP.Explosion(rock.rect.center, rock.radius))
-            if random.random() < S.POWER_DROP_CHANCE:
-                power = SP.Power(rock.rect.center)
-                self.powers.add(power)
-                self.all_sprites.add(power)
-            self.add_rock()
-
-        # 石頭撞到玩家
-        if not self.player.is_invincible():
-            hits = pygame.sprite.spritecollide(self.player, self.rocks, True, pygame.sprite.collide_circle)
-            for rock in hits:
-                self.player.health -= rock.radius * 2
-                self.all_sprites.add(SP.Explosion(rock.rect.center, rock.radius))
-                self.add_rock()
-                if self.player.health <= 0:
-                    self.sounds["die"].play()
-                    self.all_sprites.add(SP.Explosion(self.player.rect.center, 50))
-                    self.player.lose_life()
-                    if self.player.lives <= 0:
-                        self.set_state("gameover")
-                        return
-                    break
-
-        # 吃到道具
-        for power in pygame.sprite.spritecollide(self.player, self.powers, True):
-            self.sounds["power"].play()
-            if power.type == "heal":
-                self.player.health = min(S.PLAYER_MAX_HEALTH, self.player.health + S.HEAL_AMOUNT)
-            elif power.type == "gun":
-                self.player.upgrade_gun()
-
-        # 過關判斷
-        if self.score >= LEVELS[self.level_index]["goal_score"]:
-            self.next_step()
 
     # ---------------- 畫面 ----------------
     def text(self, msg, font, color, center):
@@ -467,12 +417,13 @@ class Game:
             self.text("↑ ↓ 選擇，空白鍵確定", self.font_small, S.WHITE, (cx, S.HEIGHT - 30))
 
         elif self.state == "playing":
-            self.all_sprites.draw(self.screen)
-            self.draw_hud()
+            self.battle.draw(self.screen)
 
         elif self.state == "gameover":
             self.screen.blit(self.shade, (0, 0))
             self.text("燈火熄滅了", self.font_big, S.RED, (cx, S.HEIGHT // 3))
+            down = SP.IMAGES["player_down"]
+            self.screen.blit(down, down.get_rect(center=(cx, S.HEIGHT // 3 + 80)))
             self.text(f"分數：{self.score}", self.font, S.WHITE, (cx, S.HEIGHT // 2))
             self.text("按空白鍵從這一關重新開始", self.font, S.YELLOW, (cx, S.HEIGHT * 2 // 3))
 
@@ -483,19 +434,6 @@ class Game:
             self.text("按空白鍵回到標題", self.font, S.YELLOW, (cx, S.HEIGHT * 2 // 3))
 
         pygame.display.flip()
-
-    def draw_hud(self):
-        # 分數
-        level = LEVELS[self.level_index]
-        self.text(f"{self.score} / {level['goal_score']}", self.font, S.WHITE, (S.WIDTH // 2, 20))
-        # 血條
-        ratio = max(self.player.health, 0) / S.PLAYER_MAX_HEALTH
-        pygame.draw.rect(self.screen, S.GREEN, (10, 10, int(100 * ratio), 10))
-        pygame.draw.rect(self.screen, S.WHITE, (10, 10, 100, 10), 2)
-        # 剩幾條命
-        icon = pygame.transform.smoothscale(SP.IMAGES["player"], (20, 16))
-        for i in range(self.player.lives):
-            self.screen.blit(icon, (S.WIDTH - 30 - i * 25, 8))
 
 
 if __name__ == "__main__":

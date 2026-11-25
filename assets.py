@@ -17,11 +17,16 @@ def _path(filename):
 
 
 def load_image(key, size, fallback):
-    """讀取 settings.IMAGES[key] 的圖片並縮放成 size；找不到就呼叫 fallback(size) 畫一個。"""
+    """讀取 settings.IMAGES[key] 的圖片並縮放；找不到就呼叫 fallback(size) 畫一個。
+    size 可以是 (寬, 高)，或只給一個數字 = 寬度（高度照比例）。"""
     filename = S.IMAGES.get(key)
     if filename and os.path.exists(_path(filename)):
         img = pygame.image.load(_path(filename)).convert_alpha()
+        if isinstance(size, int):
+            size = (size, round(img.get_height() * size / img.get_width()))
         return pygame.transform.smoothscale(img, size)
+    if isinstance(size, int):
+        size = (size, size)
     return fallback(size)
 
 
@@ -106,25 +111,13 @@ def font(size):
 
 
 # ---------- 沒有素材時的替代圖形 ----------
-def draw_player(size):
-    w, h = size
-    surf = pygame.Surface(size, pygame.SRCALPHA)
-    pygame.draw.polygon(surf, S.BLUE, [(w // 2, 0), (0, h), (w // 2, h * 3 // 4), (w, h)])
-    return surf
-
-
-def draw_rock(size):
-    w, h = size
-    surf = pygame.Surface(size, pygame.SRCALPHA)
-    pygame.draw.circle(surf, S.GRAY, (w // 2, h // 2), min(w, h) // 2)
-    pygame.draw.circle(surf, (110, 110, 110), (w // 3, h // 3), min(w, h) // 6)
-    return surf
-
-
-def draw_bullet(size):
-    surf = pygame.Surface(size, pygame.SRCALPHA)
-    surf.fill(S.YELLOW)
-    return surf
+def draw_ball(color):
+    """畫一個彩色圓形，用來代替找不到的圖片。"""
+    def _draw(size):
+        surf = pygame.Surface(size, pygame.SRCALPHA)
+        pygame.draw.ellipse(surf, color, surf.get_rect())
+        return surf
+    return _draw
 
 
 def draw_power(color, letter):
