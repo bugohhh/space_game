@@ -79,6 +79,7 @@ ASSET_DIR = "assets"
 IMAGES = {
     # 背景（9:16 直式）
     "bg_title": "backgrounds/title.png",
+    "sea_map": "backgrounds/sea_map.png",
     "bg_prologue": "backgrounds/prologue.png",
     "bg_stage1": "backgrounds/stage1.png",
     "bg_stage2": "backgrounds/stage2.png",
