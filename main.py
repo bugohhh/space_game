@@ -123,7 +123,11 @@ class Game:
         while self.steps:
             step = self.steps.pop(0)
             kind = step[0]
-            if kind == "level":
+            if kind == "map":
+                self.map_index = step[1]
+                self.set_state("map", "sea_map")
+                return
+            elif kind == "level":
                 self.start_level(step[1])
             elif kind == "ending":
                 ending = ENDING_A if self.good_ending() else ENDING_B
