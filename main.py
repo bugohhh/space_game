@@ -388,7 +388,11 @@ class Game:
                 cy = y + h // 2
                 pygame.draw.polygon(self.screen, S.GOLD, [(x - 22, cy - 9), (x - 22, cy + 9), (x - 8, cy)])
             self.text("按空白鍵開始", self.font_small, S.WHITE, (cx, S.HEIGHT - 18))
-
+        elif self.state == "map":
+            label_positions = [(128, 190), (286, 345), (117, 483), (271, 693)]
+            for i, position in enumerate(label_positions):
+                color = S.GOLD if i == self.map_index else S.WHITE
+                self.text(LEVELS[i]["name"], self.font_small, color, position)
         elif self.state == "chat":
             self.screen.blit(self.shade, (0, 0))
             top, bottom = 16, S.HEIGHT - 80
