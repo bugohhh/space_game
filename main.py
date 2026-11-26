@@ -107,6 +107,7 @@ class Game:
             level = LEVELS[i]
             bg = level["background"]
             steps.append(("level", i))
+            steps.append(("map",i))
             steps.append(("box", level["narration"], bg, level["name"]))
             steps.append(("chat", level["intro"], bg))
             steps.append(("playing", bg))
