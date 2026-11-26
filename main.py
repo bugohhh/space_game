@@ -22,7 +22,9 @@ from battle import Battle
 from levels import PROLOGUE, TUTORIAL, LEVELS, ENDING_A, ENDING_B
 
 HARBOR_BUTTON = pygame.Rect(78, 115, 100, 80)
-SHIPWRECK_BUTTON = pygame.Rect(190,295,192,72)
+SHIPWRECK_BUTTON = pygame.Rect(190, 295, 192, 72)
+MIRROR_BUTTON = pygame.Rect(21, 433, 192, 72)
+STORM_BUTTON = pygame.Rect(175, 643, 192, 72)
 CONFIRM_KEYS = (pygame.K_SPACE, pygame.K_RETURN)
 INPUT_DELAY = 400   # 換畫面後多少毫秒內不接受按鍵，避免戰鬥中狂按空白鍵把對話直接跳過
 
@@ -246,6 +248,10 @@ class Game:
             if self.map_index == 0 and HARBOR_BUTTON.collidepoint(pos):
                 self.next_step()
             elif self.map_index == 1 and SHIPWRECK_BUTTON.collidepoint(pos):
+                self.next_step()
+            elif self.map_index == 2 and MIRROR_BUTTON.collidepoint(pos):
+                self.next_step()
+            elif self.map_index == 3 and STORM_BUTTON.collidepoint(pos):
                 self.next_step()
         elif self.state == "choice":
             for i, rect in enumerate(self.choice_rects):
