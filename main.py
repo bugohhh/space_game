@@ -24,7 +24,8 @@ from battle import Battle
 from levels import PROLOGUE, TUTORIAL, LEVELS, ENDING_A, ENDING_B
 
 SAVE_FILE = "save.json"
-CONTINUE_BUTTON = pygame.Rect(S.WIDTH // 2 - 110, S.HEIGHT - 68, 220, 34)
+_sx, _sy, _sw, _sh = S.START_BUTTON
+CONTINUE_BUTTON = pygame.Rect(_sx, _sy + 68, _sw, _sh)
 HARBOR_BUTTON = pygame.Rect(78, 115, 100, 80)
 SHIPWRECK_BUTTON = pygame.Rect(190, 295, 192, 72)
 MIRROR_BUTTON = pygame.Rect(21, 433, 192, 72)
@@ -65,6 +66,7 @@ class Game:
         self.running = True
         self.score = 0
         self.steps = []
+        self.menu_pick = 0
         self.save_data = self.load_save()
         self.set_state("menu", "bg_title")
 
@@ -122,6 +124,7 @@ class Game:
             self.background = self.bg(background)
         if state == "menu":
             self.save_data = self.load_save()
+            self.menu_pick = 1 if self.save_data else 0
 
     def bg(self, key):
         """讀背景圖（讀過的會記住，不用每次重讀）。"""
@@ -266,10 +269,16 @@ class Game:
                     self.on_key(event.key)
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 self.on_click(event.pos)
-            elif event.type == pygame.MOUSEMOTION and self.state == "choice":
-                for i, rect in enumerate(self.choice_rects):
-                    if rect.collidepoint(event.pos):
-                        self.choice_pick = i
+            elif event.type == pygame.MOUSEMOTION:
+                if self.state == "choice":
+                    for i, rect in enumerate(self.choice_rects):
+                        if rect.collidepoint(event.pos):
+                            self.choice_pick = i
+                elif self.state == "menu" and self.save_data:
+                    if pygame.Rect(S.START_BUTTON).collidepoint(event.pos):
+                        self.menu_pick = 0
+                    elif CONTINUE_BUTTON.collidepoint(event.pos):
+                        self.menu_pick = 1
 
         if self.state == "playing":
             result = self.battle.update(keys or pygame.key.get_pressed())
@@ -293,8 +302,15 @@ class Game:
         if self.state == "playing":
             self.battle.on_key(key)
         elif self.state == "menu":
-            if key in CONFIRM_KEYS:
-                self.new_game()
+            if key in (pygame.K_UP, pygame.K_w):
+                self.menu_pick = 0
+            elif key in (pygame.K_DOWN, pygame.K_s) and self.save_data:
+                self.menu_pick = 1
+            elif key in CONFIRM_KEYS:
+                if self.save_data and self.menu_pick == 1:
+                    self.continue_game()
+                else:
+                    self.new_game()
             elif key == pygame.K_c and self.save_data:
                 self.continue_game()
         elif self.state == "chat" and key in CONFIRM_KEYS:
@@ -471,17 +487,18 @@ class Game:
         cx = S.WIDTH // 2
 
         if self.state == "menu":
-            # 標題圖上已經有遊戲名稱和按鈕，這裡只畫一個閃爍的箭頭指著「開始」
+            # 標題圖上已經有遊戲名稱和「開始」「繼續」按鈕，這裡畫閃爍箭頭指著目前選項
+            pick = self.menu_pick if self.save_data else 0
+            btn = CONTINUE_BUTTON if pick == 1 else pygame.Rect(S.START_BUTTON)
             if (pygame.time.get_ticks() // 500) % 2:
-                x, y, w, h = S.START_BUTTON
+                x, y, w, h = btn
                 cy = y + h // 2
                 pygame.draw.polygon(self.screen, S.GOLD, [(x - 22, cy - 9), (x - 22, cy + 9), (x - 8, cy)])
             if self.save_data:
                 saved_stage = self.save_data.get("map_index", 0) + 1
-                pygame.draw.rect(self.screen, (15, 25, 45), CONTINUE_BUTTON, border_radius=8)
-                pygame.draw.rect(self.screen, S.GOLD, CONTINUE_BUTTON, 2, border_radius=8)
-                self.text(f"繼續遊戲（第 {saved_stage} 關） [C]", self.font_small, S.GOLD, CONTINUE_BUTTON.center)
-            self.text("按空白鍵開始新遊戲", self.font_small, S.WHITE, (cx, S.HEIGHT - 18))
+                self.text(f"↑↓ 選擇 / 空白鍵確定（存檔：第 {saved_stage} 關）", self.font_small, S.WHITE, (cx, S.HEIGHT - 18))
+            else:
+                self.text("按空白鍵開始", self.font_small, S.WHITE, (cx, S.HEIGHT - 18))
         elif self.state == "map":
             label_positions = [(128, 190), (286, 345), (117, 483), (271, 693)]
             for i, position in enumerate(label_positions):
