@@ -21,6 +21,7 @@ import sprites as SP
 from battle import Battle
 from levels import PROLOGUE, TUTORIAL, LEVELS, ENDING_A, ENDING_B
 
+HARBOR_BUTTON = pygame.Rect(78, 115, 100, 80)
 CONFIRM_KEYS = (pygame.K_SPACE, pygame.K_RETURN)
 INPUT_DELAY = 400   # 換畫面後多少毫秒內不接受按鍵，避免戰鬥中狂按空白鍵把對話直接跳過
 
@@ -240,6 +241,9 @@ class Game:
         if self.state == "menu":
             if pygame.Rect(S.START_BUTTON).collidepoint(pos):
                 self.new_game()
+        elif self.state == "map":
+            if self.map_index == 0 and HARBOR_BUTTON.collidepoint(pos):
+                self.next_step()
         elif self.state == "choice":
             for i, rect in enumerate(self.choice_rects):
                 if rect.collidepoint(pos):
