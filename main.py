@@ -392,7 +392,10 @@ class Game:
             label_positions = [(128, 190), (286, 345), (117, 483), (271, 693)]
             for i, position in enumerate(label_positions):
                 color = S.GOLD if i == self.map_index else S.WHITE
-                self.text(LEVELS[i]["name"], self.font_small, color, position)
+                label = self.font.render(LEVELS[i]["name"], True, color)
+                label_rect = label.get_rect(center=position)
+                pygame.draw.rect(self.screen, (22, 30, 58), label_rect.inflate(16, 8), border_radius=6)
+                self.screen.blit(label, label_rect)
         elif self.state == "chat":
             self.screen.blit(self.shade, (0, 0))
             top, bottom = 16, S.HEIGHT - 80
