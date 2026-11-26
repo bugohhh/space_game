@@ -95,7 +95,8 @@ class Game:
     # ---------------- 流程控制 ----------------
     def new_game(self):
         self.score = 0
-        self.choices = []        # 每次選擇選了 "A" 還是 "B"
+        self.highest_unlocked = 0
+        self.choices = {}        # 每次選擇選了 "A" 還是 "B"
         self.boats_saved = 0     # 救出的小船數（之後做好救船玩法再累加）
         self.boats_total = 0     # 出現過的小船數
         self.steps = [
@@ -104,14 +105,16 @@ class Game:
         ] + self.level_steps(0)
         self.next_step()
 
-    def level_steps(self, start):
+    def level_steps(self, start, replay=False):
         """從第 start 關（0 = 第一關）開始，一直到結局的所有畫面。"""
         steps = []
-        for i in range(start, len(LEVELS)):
+        stop = start + 1 if replay else len(LEVELS)
+        for i in range(start, stop):
             level = LEVELS[i]
             bg = level["background"]
+            if not replay:
+                steps.append(("map", i))
             steps.append(("level", i))
-            steps.append(("map",i))
             steps.append(("box", level["narration"], bg, level["name"]))
             steps.append(("chat", level["intro"], bg))
             steps.append(("playing", bg))
@@ -119,7 +122,10 @@ class Game:
             if level["choice"]:
                 steps.append(("choice", level["choice"], bg))
             steps.append(("chat", level["outro"], bg))
-        steps.append(("ending",))
+        if not replay:
+            steps.append(("ending",))
+        else:
+            steps.append(("replay_done",))
         return steps
 
     def next_step(self):
@@ -129,10 +135,14 @@ class Game:
             kind = step[0]
             if kind == "map":
                 self.map_index = step[1]
+                self.highest_unlocked = max(self.highest_unlocked, self.map_index)
                 self.set_state("map", "sea_map")
                 return
             elif kind == "level":
                 self.start_level(step[1])
+            elif kind == "replay_done":
+                self.score = self.level_start_score
+                self.boats_saved, self.boats_total = self.level_start_boats
             elif kind == "ending":
                 ending = ENDING_A if self.good_ending() else ENDING_B
                 self.steps = [("chat", ending["lines"], ending["background"]),
@@ -163,20 +173,20 @@ class Game:
     def start_level(self, index):
         self.level_index = index
         self.level_start_score = self.score            # 重來時分數回到這裡
-        self.level_start_choices = len(self.choices)
+        self.level_start_choices = self.choices.copy()
         self.level_start_boats = (self.boats_saved, self.boats_total)
 
     def retry_level(self):
         """命用完：從這一關的關卡敘述重新開始。"""
         self.score = self.level_start_score
-        self.choices = self.choices[:self.level_start_choices]
+        self.choices = self.level_start_choices.copy()
         self.boats_saved, self.boats_total = self.level_start_boats
         self.steps = self.level_steps(self.level_index)
         self.next_step()
 
     def good_ending(self):
         """結局 A：每個選擇都選 A，而且救出足夠多的小船。"""
-        all_a = all(c == "A" for c in self.choices)
+        all_a = all(c == "A" for c in self.choices.values())
         if self.boats_total == 0:
             saved_enough = True   # 戰鬥還沒有小船，先當作有達到
         else:
@@ -212,7 +222,13 @@ class Game:
             if result == "win":
                 self.next_step()
             elif result == "lose":
-                self.set_state("gameover")
+                if self.level_index < self.highest_unlocked:
+                    self.score = self.level_start_score
+                    self.boats_saved, self.boats_total = self.level_start_boats
+                    self.steps = self.level_steps(self.highest_unlocked)
+                    self.next_step()
+                else:
+                    self.set_state("gameover")
         self.draw()
 
     def on_key(self, key):
@@ -245,14 +261,17 @@ class Game:
             if pygame.Rect(S.START_BUTTON).collidepoint(pos):
                 self.new_game()
         elif self.state == "map":
-            if self.map_index == 0 and HARBOR_BUTTON.collidepoint(pos):
-                self.next_step()
-            elif self.map_index == 1 and SHIPWRECK_BUTTON.collidepoint(pos):
-                self.next_step()
-            elif self.map_index == 2 and MIRROR_BUTTON.collidepoint(pos):
-                self.next_step()
-            elif self.map_index == 3 and STORM_BUTTON.collidepoint(pos):
-                self.next_step()
+            buttons = (HARBOR_BUTTON, SHIPWRECK_BUTTON, MIRROR_BUTTON, STORM_BUTTON)
+            for i, button in enumerate(buttons):
+                if button.collidepoint(pos) and i <= self.highest_unlocked:
+                    if i == self.map_index:
+                        self.next_step()
+                    else:
+                        replay_steps = self.level_steps(i, replay=True)
+                        return_to_map = ("map", self.map_index)
+                        self.steps = replay_steps + [return_to_map] + self.steps
+                        self.next_step()
+                    return
         elif self.state == "choice":
             for i, rect in enumerate(self.choice_rects):
                 if rect.collidepoint(pos):
@@ -355,7 +374,7 @@ class Game:
         self.set_state("choice", background)
 
     def pick_choice(self, index):
-        self.choices.append("AB"[index])
+        self.choices[self.level_index] = "AB"[index]
         survive = LEVELS[self.level_index].get("survive_if_A", 0)
         if index == 0 and survive:   # 選 A 之後要先撐過一段彈幕
             self.steps.insert(0, ("survive", survive, LEVELS[self.level_index]["background"]))
@@ -400,7 +419,12 @@ class Game:
         elif self.state == "map":
             label_positions = [(128, 190), (286, 345), (117, 483), (271, 693)]
             for i, position in enumerate(label_positions):
-                color = S.GOLD if i == self.map_index else S.WHITE
+                if i == self.highest_unlocked:
+                    color = S.GOLD
+                elif i < self.highest_unlocked:
+                    color = S.WHITE
+                else:
+                    color = S.GRAY
                 label = self.font.render(LEVELS[i]["name"], True, color)
                 label_rect = label.get_rect(center=position)
                 pygame.draw.rect(self.screen, (22, 30, 58), label_rect.inflate(16, 8), border_radius=6)
