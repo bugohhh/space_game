@@ -11,8 +11,10 @@ main.py — 遊戲主程式（執行這個檔案就能開始玩）
 戰鬥本身寫在 battle.py（小怪、小船、Boss），Boss 寫在 bosses.py。
 
 畫面（self.state）：menu、chat、box、playing、choice、gameover、win
-操作：方向鍵或 WASD 移動、空白鍵射擊／翻對話、X 種花、1 2 3 換射擊物、ESC 離開
+操作：方向鍵或 WASD 移動、空白鍵射擊／翻對話、X 種花、1 2 3 換射擊物、P 暫停、ESC 離開
 """
+import json
+import os
 import pygame
 
 import settings as S
@@ -21,6 +23,8 @@ import sprites as SP
 from battle import Battle
 from levels import PROLOGUE, TUTORIAL, LEVELS, ENDING_A, ENDING_B
 
+SAVE_FILE = "save.json"
+CONTINUE_BUTTON = pygame.Rect(S.WIDTH // 2 - 110, S.HEIGHT - 68, 220, 34)
 HARBOR_BUTTON = pygame.Rect(78, 115, 100, 80)
 SHIPWRECK_BUTTON = pygame.Rect(190, 295, 192, 72)
 MIRROR_BUTTON = pygame.Rect(21, 433, 192, 72)
@@ -61,7 +65,54 @@ class Game:
         self.running = True
         self.score = 0
         self.steps = []
+        self.save_data = self.load_save()
         self.set_state("menu", "bg_title")
+
+    # ---------------- 存檔與讀檔 ----------------
+    def load_save(self):
+        """讀取存檔（若沒有存檔或格式損毀則回傳 None）。"""
+        if not os.path.exists(SAVE_FILE):
+            return None
+        try:
+            with open(SAVE_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict) and "map_index" in data:
+                return data
+        except (OSError, ValueError):
+            pass
+        return None
+
+    def write_save(self):
+        """將目前最高進度寫入 save.json。"""
+        data = {
+            "map_index": self.map_index,
+            "highest_unlocked": self.highest_unlocked,
+            "score": self.score,
+            "boats_saved": self.boats_saved,
+            "boats_total": self.boats_total,
+            "choices": {str(k): v for k, v in self.choices.items()},
+        }
+        try:
+            with open(SAVE_FILE, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            self.save_data = data
+        except OSError:
+            pass
+
+    def continue_game(self):
+        """從存檔繼續遊戲，直接進入上次解鎖的大海圖進度。"""
+        data = self.load_save()
+        if not data:
+            return
+        self.score = data.get("score", 0)
+        self.highest_unlocked = min(data.get("highest_unlocked", 0), len(LEVELS) - 1)
+        start_idx = min(data.get("map_index", self.highest_unlocked), len(LEVELS) - 1)
+        self.boats_saved = data.get("boats_saved", 0)
+        self.boats_total = data.get("boats_total", 0)
+        raw_choices = data.get("choices", {})
+        self.choices = {int(k): v for k, v in raw_choices.items()}
+        self.steps = self.level_steps(start_idx)
+        self.next_step()
 
     # ---------------- 小工具 ----------------
     def set_state(self, state, background=None):
@@ -69,6 +120,8 @@ class Game:
         self.state_time = pygame.time.get_ticks()
         if background:
             self.background = self.bg(background)
+        if state == "menu":
+            self.save_data = self.load_save()
 
     def bg(self, key):
         """讀背景圖（讀過的會記住，不用每次重讀）。"""
@@ -136,6 +189,7 @@ class Game:
             if kind == "map":
                 self.map_index = step[1]
                 self.highest_unlocked = max(self.highest_unlocked, self.map_index)
+                self.write_save()   # 抵達新關卡大海圖時自動存檔
                 self.set_state("map", "sea_map")
                 return
             elif kind == "level":
@@ -221,6 +275,8 @@ class Game:
             result = self.battle.update(keys or pygame.key.get_pressed())
             if result == "win":
                 self.next_step()
+            elif result == "menu":
+                self.set_state("menu", "bg_title")
             elif result == "lose":
                 if self.level_index < self.highest_unlocked:
                     self.score = self.level_start_score
@@ -236,8 +292,11 @@ class Game:
             return
         if self.state == "playing":
             self.battle.on_key(key)
-        elif self.state == "menu" and key in CONFIRM_KEYS:
-            self.new_game()
+        elif self.state == "menu":
+            if key in CONFIRM_KEYS:
+                self.new_game()
+            elif key == pygame.K_c and self.save_data:
+                self.continue_game()
         elif self.state == "chat" and key in CONFIRM_KEYS:
             self.chat_next()
         elif self.state == "box" and key in CONFIRM_KEYS:
@@ -260,6 +319,8 @@ class Game:
         if self.state == "menu":
             if pygame.Rect(S.START_BUTTON).collidepoint(pos):
                 self.new_game()
+            elif self.save_data and CONTINUE_BUTTON.collidepoint(pos):
+                self.continue_game()
         elif self.state == "map":
             buttons = (HARBOR_BUTTON, SHIPWRECK_BUTTON, MIRROR_BUTTON, STORM_BUTTON)
             for i, button in enumerate(buttons):
@@ -415,7 +476,12 @@ class Game:
                 x, y, w, h = S.START_BUTTON
                 cy = y + h // 2
                 pygame.draw.polygon(self.screen, S.GOLD, [(x - 22, cy - 9), (x - 22, cy + 9), (x - 8, cy)])
-            self.text("按空白鍵開始", self.font_small, S.WHITE, (cx, S.HEIGHT - 18))
+            if self.save_data:
+                saved_stage = self.save_data.get("map_index", 0) + 1
+                pygame.draw.rect(self.screen, (15, 25, 45), CONTINUE_BUTTON, border_radius=8)
+                pygame.draw.rect(self.screen, S.GOLD, CONTINUE_BUTTON, 2, border_radius=8)
+                self.text(f"繼續遊戲（第 {saved_stage} 關） [C]", self.font_small, S.GOLD, CONTINUE_BUTTON.center)
+            self.text("按空白鍵開始新遊戲", self.font_small, S.WHITE, (cx, S.HEIGHT - 18))
         elif self.state == "map":
             label_positions = [(128, 190), (286, 345), (117, 483), (271, 693)]
             for i, position in enumerate(label_positions):
