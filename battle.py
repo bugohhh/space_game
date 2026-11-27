@@ -8,7 +8,7 @@ battle.py — 一場戰鬥
   survive  關卡四選「放下武器」後的特別戰鬥：不能射擊，撐過四面八方的彈幕
 
 main.py 每一幀呼叫 update(keys)，回傳：
-  "win"  過關　　"lose"  心用完了　　None  還在打
+  "win"  過關  "lose"  心用完了  "menu"  暫停時選擇回標題  None  還在打
 """
 import math
 import random
@@ -46,6 +46,7 @@ class Battle:
         self.shot_this_frame = False
         self.saved_here = 0        # 這一關救出幾艘
         self.done = None
+        self.paused = False        # 是否處於暫停狀態
         self.hint_left = sec(4)    # 開場提示顯示幾幀
         self.font = A.font(16)
         self.font_big = A.font(26)
@@ -175,7 +176,15 @@ class Battle:
 
     # ---------------- 每一幀 ----------------
     def on_key(self, key):
-        """戰鬥中按下的按鍵：種花、切換射擊物。"""
+        """戰鬥中按下的按鍵：暫停、種花、切換射擊物。"""
+        if key == pygame.K_p:
+            self.paused = not self.paused
+            return
+        if self.paused:
+            if key == pygame.K_m:
+                self.done = "menu"
+            return
+
         if key == pygame.K_x and "種子" in self.weapons and self.phase != "survive":
             if self.flower_wait == 0 and len(self.flowers) < S.FLOWER_MAX:
                 self.flowers.add(SP.Flower(self.player.rect.centerx, self.player.rect.top - 40))
@@ -204,6 +213,8 @@ class Battle:
     def update(self, keys):
         if self.done:
             return self.done
+        if self.paused:
+            return None
         self.keys = keys
         self.frame += 1
         if self.hint_left > 0:
@@ -302,6 +313,20 @@ class Battle:
         screen.blit(self.player.image, self.player.rect)
         self.effects.draw(screen)
         self.draw_hud(screen)
+        if self.paused:
+            self.draw_pause(screen)
+
+    def draw_pause(self, screen):
+        cx, cy = S.WIDTH // 2, S.HEIGHT // 2
+        shade = pygame.Surface((S.WIDTH, S.HEIGHT), pygame.SRCALPHA)
+        shade.fill((0, 0, 0, 175))
+        screen.blit(shade, (0, 0))
+        box = pygame.Rect(40, cy - 85, S.WIDTH - 80, 170)
+        pygame.draw.rect(screen, (15, 25, 45), box, border_radius=12)
+        pygame.draw.rect(screen, S.GOLD, box, 2, border_radius=12)
+        self.text(screen, "遊戲暫停", self.font_big, S.GOLD, (cx, cy - 42))
+        self.text(screen, "按 P 鍵：繼續戰鬥", self.font, S.WHITE, (cx, cy + 5))
+        self.text(screen, "按 M 鍵：回到標題畫面", self.font, S.GRAY, (cx, cy + 42))
 
     def draw_hud(self, screen):
         cx = S.WIDTH // 2
@@ -309,11 +334,14 @@ class Battle:
         for i in range(S.PLAYER_HEARTS):
             img = IMAGES["heart_full"] if i < self.player.hearts else IMAGES["heart_empty"]
             screen.blit(img, (10 + i * 30, 10))
-        # 分數、救出的小船
+        # 分數、救出的小船、暫停提示
         self.text(screen, f"分數 {self.game.score}", self.font, S.WHITE, (S.WIDTH - 60, 20))
         if self.level["boat_count"] and self.phase != "survive":
             self.text(screen, f"小船 {self.saved_here}/{self.level['boat_count']}", self.font, S.GOLD,
                       (S.WIDTH - 60, 42))
+            self.text(screen, "[P] 暫停", self.font, S.GRAY, (S.WIDTH - 60, 64))
+        else:
+            self.text(screen, "[P] 暫停", self.font, S.GRAY, (S.WIDTH - 60, 42))
 
         if self.phase == "mob":
             self.text(screen, f"Boss 倒數 {self.mob_left // S.FPS + 1}", self.font, S.WHITE, (cx, 20))
