@@ -15,7 +15,10 @@ import settings as S  # noqa: E402
 import sprites as SP  # noqa: E402
 from levels import LEVELS, ENDING_A, ENDING_B  # noqa: E402
 
+import tempfile  # noqa: E402
+
 main.INPUT_DELAY = 0   # 測試時不用等換畫面的延遲
+main.SAVE_FILE = os.path.join(tempfile.mkdtemp(), "save.json")   # 測試用暫存檔，不會蓋掉真正的存檔
 
 
 class FakeKeys:
@@ -110,6 +113,8 @@ while g.state == "chat":
     g.step(space())
 assert g.state == "box" and g.box_title == "操作教學", g.state
 g.step(space())
+assert g.state == "map" and g.map_index == 0, g.state   # 大地圖
+g.step(space())                                          # 用鍵盤進入關卡
 assert g.state == "box" and g.box_title == LEVELS[0]["name"]
 skip_to_playing(g)
 assert g.state == "playing" and g.battle.phase == "mob"
@@ -125,7 +130,7 @@ assert g.state == "chat"   # 打完進到 Boss 對白
 g.new_game()
 play_through(g, ["A", "A", "A", "A"])
 print(f"全破：救出 {g.boats_saved}/{g.boats_total} 艘 → {g.ending_name}")
-assert g.choices == ["A", "A"], g.choices
+assert g.choices == {1: "A", 3: "A"}, g.choices
 if g.boats_saved / g.boats_total >= S.GOOD_ENDING_SAVE_RATIO:
     assert g.ending_name == ENDING_A["name"], g.ending_name
 g.step(space())
@@ -137,7 +142,7 @@ play_through(g, ["A", "B", "A", "A"])
 assert g.ending_name == ENDING_B["name"], g.ending_name
 
 # ---------- 結局判定：小船不夠 → 結局 B ----------
-g.choices = ["A", "A"]
+g.choices = {1: "A", 3: "A"}
 g.boats_total, g.boats_saved = 10, 6
 assert not g.good_ending()
 g.boats_saved = 7
@@ -185,7 +190,7 @@ g.new_game()
 g.steps = g.level_steps(1)
 g.next_step()
 skip_to_playing(g)
-start = (g.score, list(g.choices), g.boats_saved, g.boats_total)
+start = (g.score, dict(g.choices), g.boats_saved, g.boats_total)
 for _ in range(S.FPS * 15):   # 讓小船先出現幾艘
     g.step([], FakeKeys())
     g.battle.player.invincible = 10
@@ -194,6 +199,8 @@ g.battle.player.hearts, g.battle.player.invincible = 1, 0
 g.battle.shoot_at("bubble", g.battle.player.rect.center, (0, 0), 0)
 g.step([], FakeKeys())
 assert g.state == "gameover", g.state
+g.step(space())
+assert g.state == "map" and g.map_index == 1, g.state   # 先回到大地圖
 g.step(space())
 assert g.state == "box" and g.box_title == LEVELS[1]["name"], g.state
 assert (g.score, g.choices, g.boats_saved, g.boats_total) == start
@@ -216,9 +223,10 @@ g.steps = [("survive", LEVELS[3]["survive_if_A"], "bg_stage4")]
 g.next_step()
 b = g.battle
 directions = set()
-for _ in range(S.FPS * 2):   # 開頭提示的時候還沒有子彈
+assert b.hint_left > 0
+while b.hint_left > 0:   # 開頭提示的時候還沒有子彈
+    assert len(b.enemy_bullets) == 0
     g.step([], FakeKeys())
-assert b.hint_left > 0 and len(b.enemy_bullets) == 0
 while g.state == "playing":
     for bullet in b.enemy_bullets:
         directions.add((bullet.vx > 0.5) - (bullet.vx < -0.5))
@@ -240,5 +248,68 @@ for _ in range(20):
     while g.state == "playing":
         g.step([], FakeKeys())
     assert b.player.hearts == S.PLAYER_HEARTS, f"第 {_} 次站著不動也被打到了"
+
+# ---------- 存檔：固定在遊戲資料夾；回到大地圖就存；重開遊戲按「繼續」接著玩 ----------
+assert os.path.isabs(main.SAVE_FILE)
+if os.path.exists(main.SAVE_FILE):
+    os.remove(main.SAVE_FILE)
+g = main.Game()
+assert g.save_data is None and g.menu_pick == 0
+g.new_game()
+g.steps = g.level_steps(2)
+g.score = 1234
+g.choices = {1: "B"}
+g.boats_saved, g.boats_total = 5, 8
+g.next_step()
+assert g.state == "map" and os.path.exists(main.SAVE_FILE)
+g2 = main.Game()
+assert g2.save_data and g2.menu_pick == 1   # 有存檔時預設選「繼續」
+g2.step(space())
+assert g2.state == "map" and g2.map_index == 2, g2.state
+assert (g2.score, g2.choices, g2.boats_saved, g2.boats_total) == (1234, {1: "B"}, 5, 8)
+# 存檔壞掉不會當機
+with open(main.SAVE_FILE, "w", encoding="utf-8") as f:
+    f.write("{壞掉的檔案")
+g3 = main.Game()
+assert g3.save_data is None
+
+# ---------- 大地圖：鍵盤選打過的關卡重玩，打完回到地圖 ----------
+g = g2
+assert g.highest_unlocked == 2 and g.map_pick == 2
+g.step(key(pygame.K_DOWN))
+assert g.map_pick == 2   # 還沒解鎖的關卡選不到
+g.step(key(pygame.K_UP))
+g.step(key(pygame.K_UP))
+assert g.map_pick == 0
+g.step(space())
+assert g.state == "box" and g.box_title == LEVELS[0]["name"], g.state
+skip_to_playing(g)
+g.battle.done = "win"
+g.step([])
+skip_to_playing(g)        # 重玩完回到大地圖就停下來（skip_to_playing 會一路按空白鍵）
+assert g.state in ("map", "playing"), g.state
+assert g.map_index == 2
+
+# ---------- 暫停：P 暫停時戰鬥不動，M 回標題 ----------
+g = main.Game()
+g.new_game()
+g.steps = g.level_steps(0)
+g.next_step()
+skip_to_playing(g)
+b = g.battle
+g.step(key(pygame.K_p))
+assert b.paused
+frame = b.frame
+for _ in range(30):
+    g.step([], HOLD_SPACE)
+assert b.frame == frame and len(b.shots) == 0, "暫停時戰鬥不應該動"
+g.step(key(pygame.K_p))
+assert not b.paused
+g.step([], HOLD_SPACE)
+assert b.frame > frame, "取消暫停後戰鬥應該繼續"
+g.step(key(pygame.K_p))
+g.step(key(pygame.K_m))
+g.step([])
+assert g.state == "menu", g.state
 
 print("全部測試通過")

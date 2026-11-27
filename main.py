@@ -12,6 +12,7 @@ main.py — 遊戲主程式（執行這個檔案就能開始玩）
 
 畫面（self.state）：menu、chat、box、playing、choice、gameover、win
 操作：方向鍵或 WASD 移動、空白鍵射擊／翻對話、X 種花、1 2 3 換射擊物、P 暫停、ESC 離開
+大地圖：方向鍵選關卡、空白鍵進入（也可以用滑鼠點）
 """
 import json
 import os
@@ -23,13 +24,10 @@ import sprites as SP
 from battle import Battle
 from levels import PROLOGUE, TUTORIAL, LEVELS, ENDING_A, ENDING_B
 
-SAVE_FILE = "save.json"
-_sx, _sy, _sw, _sh = S.START_BUTTON
-CONTINUE_BUTTON = pygame.Rect(_sx, _sy + 68, _sw, _sh)
-HARBOR_BUTTON = pygame.Rect(78, 115, 100, 80)
-SHIPWRECK_BUTTON = pygame.Rect(190, 295, 192, 72)
-MIRROR_BUTTON = pygame.Rect(21, 433, 192, 72)
-STORM_BUTTON = pygame.Rect(175, 643, 192, 72)
+# 存檔固定放在遊戲資料夾裡（不管從哪個資料夾執行遊戲）
+SAVE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "save.json")
+CONTINUE_BUTTON = pygame.Rect(S.CONTINUE_BUTTON)
+MAP_BUTTONS = [pygame.Rect(spot["button"]) for spot in S.MAP_SPOTS]
 CONFIRM_KEYS = (pygame.K_SPACE, pygame.K_RETURN)
 INPUT_DELAY = 400   # 換畫面後多少毫秒內不接受按鍵，避免戰鬥中狂按空白鍵把對話直接跳過
 
@@ -191,6 +189,7 @@ class Game:
             kind = step[0]
             if kind == "map":
                 self.map_index = step[1]
+                self.map_pick = step[1]   # 鍵盤選關的游標，一開始指著目前這一關
                 self.highest_unlocked = max(self.highest_unlocked, self.map_index)
                 self.write_save()   # 抵達新關卡大海圖時自動存檔
                 self.set_state("map", "sea_map")
@@ -313,6 +312,14 @@ class Game:
                     self.new_game()
             elif key == pygame.K_c and self.save_data:
                 self.continue_game()
+        elif self.state == "map":
+            # 鍵盤選關：↑ ← 往前一關、↓ → 往後一關（只能選已經解鎖的）
+            if key in (pygame.K_UP, pygame.K_LEFT, pygame.K_w, pygame.K_a):
+                self.map_pick = max(0, self.map_pick - 1)
+            elif key in (pygame.K_DOWN, pygame.K_RIGHT, pygame.K_s, pygame.K_d):
+                self.map_pick = min(self.highest_unlocked, self.map_pick + 1)
+            elif key in CONFIRM_KEYS:
+                self.enter_map_level(self.map_pick)
         elif self.state == "chat" and key in CONFIRM_KEYS:
             self.chat_next()
         elif self.state == "box" and key in CONFIRM_KEYS:
@@ -338,16 +345,9 @@ class Game:
             elif self.save_data and CONTINUE_BUTTON.collidepoint(pos):
                 self.continue_game()
         elif self.state == "map":
-            buttons = (HARBOR_BUTTON, SHIPWRECK_BUTTON, MIRROR_BUTTON, STORM_BUTTON)
-            for i, button in enumerate(buttons):
+            for i, button in enumerate(MAP_BUTTONS):
                 if button.collidepoint(pos) and i <= self.highest_unlocked:
-                    if i == self.map_index:
-                        self.next_step()
-                    else:
-                        replay_steps = self.level_steps(i, replay=True)
-                        return_to_map = ("map", self.map_index)
-                        self.steps = replay_steps + [return_to_map] + self.steps
-                        self.next_step()
+                    self.enter_map_level(i)
                     return
         elif self.state == "choice":
             for i, rect in enumerate(self.choice_rects):
@@ -355,6 +355,16 @@ class Game:
                     self.pick_choice(i)
         elif self.state != "playing":
             self.on_key(pygame.K_SPACE)   # 其他畫面：點一下 = 按空白鍵
+
+    def enter_map_level(self, i):
+        """在大地圖上選了第 i 關：目前這一關就往下玩；打過的關卡就重玩一次，打完回到大地圖。"""
+        if i == self.map_index:
+            self.next_step()
+        else:
+            replay_steps = self.level_steps(i, replay=True)
+            return_to_map = ("map", self.map_index)
+            self.steps = replay_steps + [return_to_map] + self.steps
+            self.next_step()
 
     # ---------------- 對話畫面（chat）----------------
     def start_chat(self, lines, background):
@@ -500,8 +510,8 @@ class Game:
             else:
                 self.text("按空白鍵開始", self.font_small, S.WHITE, (cx, S.HEIGHT - 18))
         elif self.state == "map":
-            label_positions = [(128, 190), (286, 345), (117, 483), (271, 693)]
-            for i, position in enumerate(label_positions):
+            for i, spot in enumerate(S.MAP_SPOTS):
+                position = spot["label"]
                 if i == self.highest_unlocked:
                     color = S.GOLD
                 elif i < self.highest_unlocked:
@@ -512,6 +522,14 @@ class Game:
                 label_rect = label.get_rect(center=position)
                 pygame.draw.rect(self.screen, (22, 30, 58), label_rect.inflate(16, 8), border_radius=6)
                 self.screen.blit(label, label_rect)
+                if i == self.map_pick and (pygame.time.get_ticks() // 500) % 2:   # 鍵盤游標：閃爍的箭頭
+                    x, cy = label_rect.left - 14, label_rect.centery
+                    pygame.draw.polygon(self.screen, S.GOLD, [(x - 14, cy - 8), (x - 14, cy + 8), (x - 2, cy)])
+            hint = "點關卡或按空白鍵進入"
+            hint_surf = self.font_small.render(hint, True, S.WHITE)
+            hint_rect = hint_surf.get_rect(center=(cx, S.HEIGHT - 14))
+            pygame.draw.rect(self.screen, (10, 15, 35), hint_rect.inflate(12, 6), border_radius=4)
+            self.screen.blit(hint_surf, hint_rect)
         elif self.state == "chat":
             self.screen.blit(self.shade, (0, 0))
             top, bottom = 16, S.HEIGHT - 80
