@@ -1,0 +1,43 @@
+# 網頁版自動上線：每次推上 main，GitHub 會用 pygbag 打包遊戲，放到 GitHub Pages
+# 網址：https://bugohhh.github.io/space_game/
+name: 網頁版（GitHub Pages）
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:        # 也可以在 GitHub 的 Actions 頁面手動按「Run workflow」
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 安裝 pygbag
+        run: pip install pygbag==0.9.3
+      - name: 打包網頁版
+        run: python -m pygbag --build --width 432 --height 768 --title "遺忘之海的守燈人" --template web.tmpl .
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -30,6 +30,12 @@
 
 ## 網頁版（用瀏覽器玩，不用裝 Python）
 
+**直接玩：https://bugohhh.github.io/space_game/**（等它載完、點一下畫面開始）
+
+每次推上 `main`，GitHub 會自動重新打包、更新這個網址（設定在 `.github/workflows/pages.yml`，約 2～3 分鐘）。打包進度可以在 GitHub 的 Actions 分頁看。
+
+下面是在自己電腦打包的方法：
+
 用 pygbag 把遊戲打包成網頁。打包設定在 `pygbag.ini`（不放進網頁的資料夾），打包結果在 `build/web/`（不會推上 GitHub）。
 
 1. 安裝打包工具（只要一次）：
