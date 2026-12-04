@@ -14,8 +14,10 @@ main.py — 遊戲主程式（執行這個檔案就能開始玩）
 操作：方向鍵或 WASD 移動、空白鍵射擊／翻對話、X 種花、1 2 3 換射擊物、P 暫停、ESC 離開
 大地圖：方向鍵選關卡、空白鍵進入（也可以用滑鼠點）
 """
+import asyncio
 import json
 import os
+import sys
 import pygame
 
 import settings as S
@@ -30,6 +32,30 @@ CONTINUE_BUTTON = pygame.Rect(S.CONTINUE_BUTTON)
 MAP_BUTTONS = [pygame.Rect(spot["button"]) for spot in S.MAP_SPOTS]
 CONFIRM_KEYS = (pygame.K_SPACE, pygame.K_RETURN)
 INPUT_DELAY = 400   # 換畫面後多少毫秒內不接受按鍵，避免戰鬥中狂按空白鍵把對話直接跳過
+WEB = sys.platform == "emscripten"   # True = 在瀏覽器裡跑（pygbag 網頁版）
+
+
+# ---------------- 存檔的讀寫 ----------------
+# 電腦版：寫在 save.json；網頁版：寫在瀏覽器的 localStorage（關掉網頁再開還在）
+def read_save_text():
+    """讀出存檔文字，沒有存檔就回傳 None。"""
+    if WEB:
+        import platform
+        return platform.window.localStorage.getItem("lighthouse_save")
+    if not os.path.exists(SAVE_FILE):
+        return None
+    with open(SAVE_FILE, "r", encoding="utf-8") as f:
+        return f.read()
+
+
+def write_save_text(text):
+    """把存檔文字寫進去。"""
+    if WEB:
+        import platform
+        platform.window.localStorage.setItem("lighthouse_save", text)
+        return
+    with open(SAVE_FILE, "w", encoding="utf-8") as f:
+        f.write(text)
 
 
 class Game:
@@ -71,11 +97,11 @@ class Game:
     # ---------------- 存檔與讀檔 ----------------
     def load_save(self):
         """讀取存檔（若沒有存檔或格式損毀則回傳 None）。"""
-        if not os.path.exists(SAVE_FILE):
-            return None
         try:
-            with open(SAVE_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
+            text = read_save_text()
+            if not text:
+                return None
+            data = json.loads(text)
             if isinstance(data, dict) and "map_index" in data:
                 return data
         except (OSError, ValueError):
@@ -93,8 +119,7 @@ class Game:
             "choices": {str(k): v for k, v in self.choices.items()},
         }
         try:
-            with open(SAVE_FILE, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
+            write_save_text(json.dumps(data, ensure_ascii=False, indent=2))
             self.save_data = data
         except OSError:
             pass
@@ -250,10 +275,11 @@ class Game:
         return all_a and saved_enough
 
     # ---------------- 主迴圈 ----------------
-    def run(self):
+    async def run(self):
         while self.running:
             self.clock.tick(S.FPS)
             self.step(pygame.event.get())
+            await asyncio.sleep(0)   # 網頁版需要：每一幀讓瀏覽器喘口氣，不然網頁會卡住
         pygame.quit()
 
     def step(self, events, keys=None):
@@ -263,7 +289,8 @@ class Game:
                 self.running = False
             elif event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
-                    self.running = False
+                    if not WEB:              # 網頁版不能關視窗，按 ESC 遊戲會停住，所以不理它
+                        self.running = False
                 else:
                     self.on_key(event.key)
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
@@ -587,4 +614,4 @@ class Game:
 
 
 if __name__ == "__main__":
-    Game().run()
+    asyncio.run(Game().run())

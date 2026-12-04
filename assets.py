@@ -4,6 +4,7 @@ assets.py — 讀取圖片、音效、字型
 有素材檔就用素材檔；沒有就用程式畫的圖形代替，讓遊戲在還沒有美術素材時也能跑。
 """
 import os
+import sys
 import pygame
 
 import settings as S
@@ -103,10 +104,15 @@ def font(size):
     global _font_path
     if _font_path is None:
         custom = _path("font.ttf")          # 放一個 font.ttf 到 assets/ 就會優先使用
+        noto = _path("font.otf")            # 內附的思源黑體（網頁版一定用這個，網頁裡沒有電腦的字型）
         if os.path.exists(custom):
             _font_path = custom
+        elif sys.platform == "emscripten":
+            _font_path = noto
         else:
             _font_path = next((p for p in (pygame.font.match_font(n) for n in _CJK_FONTS) if p), "")
+            if not _font_path and os.path.exists(noto):
+                _font_path = noto
     return pygame.font.Font(_font_path or None, size)
 
 

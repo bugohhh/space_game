@@ -28,6 +28,29 @@
 
 進度會在每次回到大地圖時自動存成 `save.json`，下次開遊戲在標題畫面選「繼續」就能接著玩。刪掉 `save.json` 就是重新開始。
 
+## 網頁版（用瀏覽器玩，不用裝 Python）
+
+用 pygbag 把遊戲打包成網頁。打包設定在 `pygbag.ini`（不放進網頁的資料夾），打包結果在 `build/web/`（不會推上 GitHub）。
+
+1. 安裝打包工具（只要一次）：
+   ```
+   python3 -m pip install pygbag certifi
+   ```
+2. 打包：
+   ```
+   SSL_CERT_FILE=$(python3 -m certifi) python3 -m pygbag --build --width 432 --height 768 --title "遺忘之海的守燈人" --template web.tmpl .
+   ```
+   （前面的 `SSL_CERT_FILE=...` 是 Mac 用 python.org 裝的 Python 才需要，不加會出現 CERTIFICATE_VERIFY_FAILED。）
+3. 在自己電腦試玩（會順便重新打包）：
+   ```
+   SSL_CERT_FILE=$(python3 -m certifi) python3 -m pygbag --width 432 --height 768 --title "遺忘之海的守燈人" --template web.tmpl .
+   ```
+   再用瀏覽器開 http://localhost:8000 ，等它載完、點一下畫面開始。
+   （不能用 `python3 -m http.server` 試玩：它少了 pygame 的檔案，會卡在載入畫面。）
+4. 要上傳到 itch.io：第 2 步最後加上 `--archive`，會產生 `build/web.zip`，上傳這個檔案，類型選 HTML。
+
+網頁版的存檔存在瀏覽器裡（同一台電腦、同一個瀏覽器，關掉再開還在）。中文字型用內附的思源黑體 `assets/font.otf`（SIL OFL 授權，見 `assets/font_LICENSE.txt`）。
+
 > 執行後資料夾裡會多出 `__pycache__` 資料夾，這是 Python 自動產生的快取，可以不用理它，也可以直接刪掉，下次執行會再自動產生。分享檔案給組員時不用一起傳。
 
 ## 檔案說明：誰改哪個檔案
@@ -55,11 +78,9 @@
 
 - **還缺：信瓶**（關卡二補心用），目前是程式畫的綠色圓圈，做好存成 `assets/battle/bottle.png` 就會自動換上。
 - 頭像對應哪個角色名，在 `settings.py` 的 `PORTRAITS` 改；圖檔路徑在 `IMAGES` 改。
-- 字型（選用）：`assets/font.ttf`。如果電腦顯示中文變成方塊，就放一個中文字型進來。
+- 字型：電腦版先用電腦裡的中文字型，找不到就用內附的 `assets/font.otf`（思源黑體）。想換字型就放一個 `assets/font.ttf`，會優先使用。
 
 ## 還沒做
 
-- 大地圖選關（每關獨立，從地圖點進去）
 - 玩家自己錄射擊音效
-- 標題畫面的「繼續」按鈕（存檔功能）
 - 音效、背景音樂
